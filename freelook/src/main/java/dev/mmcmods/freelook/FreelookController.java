@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+import net.minecraftforge.fml.common.gameevent.InputEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -126,6 +127,37 @@ public class FreelookController {
             }
         }
         wasKeyDown = keyDown;
+
+        // Keep perspective locked while Freelook is active so nothing can flash/cycle it
+        if (active) {
+            int targetPersp = (cfg.perspective == 1) ? 2 : 1;
+            if (mc.gameSettings.thirdPersonView != targetPersp) {
+                mc.gameSettings.thirdPersonView = targetPersp;
+            }
+        }
+    }
+
+    /**
+     * Suppresses vanilla Toggle Perspective (F5) when it shares the same key as Freelook
+     * (e.g. both bound to V) or while Freelook is active, preventing back/front flashing.
+     */
+    @SubscribeEvent
+    public void onKeyInput(InputEvent.KeyInputEvent event) {
+        FreelookConfig cfg = FreelookMod.config;
+        if (cfg == null || !cfg.enabled) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.gameSettings == null) return;
+
+        KeyBinding togglePersp = mc.gameSettings.keyBindTogglePerspective;
+        KeyBinding flKey = FreelookMod.freelookKey;
+        if (togglePersp == null || flKey == null) return;
+
+        boolean sharedKey = flKey.getKeyCode() != 0 && flKey.getKeyCode() == togglePersp.getKeyCode();
+        if (active || sharedKey) {
+            while (togglePersp.isPressed()) {
+                // Consume press so vanilla does not cycle thirdPersonView
+            }
+        }
     }
 
     @SubscribeEvent
