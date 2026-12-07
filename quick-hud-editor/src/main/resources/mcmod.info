@@ -1,0 +1,10 @@
+[
+  {
+    "modid": "quickhudeditor",
+    "name": "Quick HUD Editor",
+    "description": "One-key Lunar-style live drag-and-drop HUD editor for all OneConfig HUD mods.",
+    "version": "${version}",
+    "mcversion": "1.8.9",
+    "authorList": ["IdkBW"]
+  }
+]

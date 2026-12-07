@@ -1,0 +1,10 @@
+[
+  {
+    "modid": "lefthandfireball",
+    "name": "Left-Hand Fireball",
+    "description": "Visually launches thrown fireball projectiles from the left hand while keeping the held item in the right hand.",
+    "version": "${version}",
+    "mcversion": "1.8.9",
+    "authorList": ["IdkBW"]
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {
+    "modid": "freelook",
+    "name": "Freelook",
+    "description": "Hold V to orbit the camera 360 degrees around your player without turning your movement or aim.",
+    "version": "${version}",
+    "mcversion": "1.8.9",
+    "authorList": ["IdkBW"]
+  }
+]

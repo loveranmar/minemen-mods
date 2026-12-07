@@ -1,0 +1,10 @@
+[
+  {
+    "modid": "bedbreaktimer",
+    "name": "Bedbreak Timer",
+    "description": "10:00 bedbreak countdown and overtime count-up timer for Minemen Club Fireball Fight.",
+    "version": "${version}",
+    "mcversion": "1.8.9",
+    "authorList": ["IdkBW"]
+  }
+]

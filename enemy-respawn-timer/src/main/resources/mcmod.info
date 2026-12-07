@@ -1,0 +1,10 @@
+[
+  {
+    "modid": "enemyrespawntimer",
+    "name": "Enemy Respawn Timer",
+    "description": "Displays enemy respawn and spawn protection countdowns in Minemen Club Fireball Fight.",
+    "version": "${version}",
+    "mcversion": "1.8.9",
+    "authorList": ["IdkBW"]
+  }
+]
