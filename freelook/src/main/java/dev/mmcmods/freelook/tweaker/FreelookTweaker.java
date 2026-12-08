@@ -1,4 +1,4 @@
-package dev.mmcmods.freelook;
+package dev.mmcmods.freelook.tweaker;
 
 import net.minecraft.launchwrapper.ITweaker;
 import net.minecraft.launchwrapper.LaunchClassLoader;
@@ -15,6 +15,10 @@ import java.util.List;
 /**
  * Registers mixins.freelook.json after OneConfig boots Mixin, and ensures FML
  * still loads our @Mod class from this JAR.
+ *
+ * Kept in its own subpackage so LaunchWrapper's automatic classloader exclusion
+ * (derived from the tweaker's package) only excludes this tweaker and NOT the
+ * mod/mixin classes under dev.mmcmods.freelook.
  */
 public class FreelookTweaker implements ITweaker {
 

@@ -26,7 +26,7 @@ dependencies { provided files('../libs/OneConfig-1.8.9-forge.jar') }
 jar {
     manifest {
         attributes(
-            'TweakClass': 'dev.mmcmods.freelook.FreelookTweaker',
+            'TweakClass': 'dev.mmcmods.freelook.tweaker.FreelookTweaker',
             'TweakOrder': '10',
             'ForceLoadAsMod': 'true',
             'MixinConfigs': 'mixins.freelook.json',
