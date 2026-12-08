@@ -1,5 +1,6 @@
 package dev.mmcmods.enemyrespawn;
 
+import cc.polyfrost.oneconfig.config.annotations.Exclude;
 import cc.polyfrost.oneconfig.config.core.OneColor;
 import cc.polyfrost.oneconfig.hud.BasicHud;
 import cc.polyfrost.oneconfig.libs.universal.UMatrixStack;
@@ -23,8 +24,10 @@ import java.util.Locale;
  */
 public class EnemyRespawnHud extends BasicHud {
 
-    private static final float LINE_STEP = 11f;
-    private static final float ENTRY_GAP = 4f;
+    @Exclude
+    private static final transient float LINE_STEP = 11f;
+    @Exclude
+    private static final transient float ENTRY_GAP = 4f;
 
     public EnemyRespawnHud() {
         super(true, 100f, 30f, 1.2f, false, false, 0f, 0f, 0f, new OneColor(0, 0, 0, 120), false, 0f, new OneColor(0, 0, 0));
