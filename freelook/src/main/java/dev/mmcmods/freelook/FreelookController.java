@@ -50,13 +50,26 @@ public class FreelookController {
     private static void enterFreelook(Minecraft mc) {
         if (active || mc.thePlayer == null) return;
         previousPerspective = mc.gameSettings.thirdPersonView;
-        cameraYaw = mc.thePlayer.rotationYaw;
-        cameraPitch = mc.thePlayer.rotationPitch;
 
         FreelookConfig cfg = FreelookMod.config;
-        int targetPersp = (cfg != null && cfg.perspective == 1) ? 2 : 1;
-        mc.gameSettings.thirdPersonView = targetPersp;
+        boolean front = (cfg == null || cfg.perspective == 1);
+        if (front) {
+            cameraYaw = mc.thePlayer.rotationYaw + 180.0F;
+            cameraPitch = -mc.thePlayer.rotationPitch;
+        } else {
+            cameraYaw = mc.thePlayer.rotationYaw;
+            cameraPitch = mc.thePlayer.rotationPitch;
+        }
+        if (cameraPitch > 90.0F) cameraPitch = 90.0F;
+        if (cameraPitch < -90.0F) cameraPitch = -90.0F;
+
+        // Always render in thirdPersonView = 1 (with +180 yaw / -pitch for front)
+        // so camera snaps instantly with no transition and mouse orbit is never inverted.
+        mc.gameSettings.thirdPersonView = 1;
         active = true;
+        if (mc.renderGlobal != null) {
+            mc.renderGlobal.setDisplayListEntitiesDirty();
+        }
     }
 
     public static void exitFreelook(Minecraft mc) {
@@ -64,7 +77,26 @@ public class FreelookController {
         active = false;
         if (mc != null && mc.gameSettings != null) {
             mc.gameSettings.thirdPersonView = previousPerspective;
+            if (mc.renderGlobal != null) {
+                mc.renderGlobal.setDisplayListEntitiesDirty();
+            }
         }
+    }
+
+    /**
+     * Suppresses vanilla Toggle Perspective (F5) before Minecraft.runTick() or
+     * Patcher handles it whenever Freelook is active or shares the same keybind.
+     */
+    public static boolean shouldSuppressKeyBinding(KeyBinding kb) {
+        FreelookConfig cfg = FreelookMod.config;
+        if (cfg == null || !cfg.enabled) return false;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.gameSettings == null || kb != mc.gameSettings.keyBindTogglePerspective) {
+            return false;
+        }
+        if (active) return true;
+        KeyBinding flKey = FreelookMod.freelookKey;
+        return flKey != null && flKey.getKeyCode() != 0 && flKey.getKeyCode() == kb.getKeyCode();
     }
 
     private static boolean isKeyBindingPhysicallyDown(KeyBinding kb) {
@@ -128,12 +160,9 @@ public class FreelookController {
         }
         wasKeyDown = keyDown;
 
-        // Keep perspective locked while Freelook is active so nothing can flash/cycle it
-        if (active) {
-            int targetPersp = (cfg.perspective == 1) ? 2 : 1;
-            if (mc.gameSettings.thirdPersonView != targetPersp) {
-                mc.gameSettings.thirdPersonView = targetPersp;
-            }
+        // Keep perspective locked to 1 while Freelook is active so nothing can flash/cycle it
+        if (active && mc.gameSettings.thirdPersonView != 1) {
+            mc.gameSettings.thirdPersonView = 1;
         }
     }
 

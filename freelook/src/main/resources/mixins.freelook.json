@@ -5,6 +5,7 @@
   "package": "dev.mmcmods.freelook.mixin",
   "client": [
     "EntityRendererMixin",
-    "RenderManagerMixin"
+    "RenderManagerMixin",
+    "KeyBindingMixin"
   ]
 }

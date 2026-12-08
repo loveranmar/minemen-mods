@@ -12,7 +12,7 @@ public class FreelookConfig extends Config {
     public boolean toggleMode = false;
 
     @Dropdown(name = "Camera Perspective", options = {"Third Person Back", "Third Person Front"})
-    public int perspective = 0;
+    public int perspective = 1;
 
     @Switch(name = "Invert Pitch")
     public boolean invertPitch = false;
