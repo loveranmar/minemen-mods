@@ -19,9 +19,10 @@ import java.util.Collection;
 import java.util.Locale;
 
 /**
- * Tracks Minemen Club Fireball Fight matches and drives the 10:00 bedbreak countdown
- * (with red warning + pling + flash on 5, 3, 2, 1) followed by a count-up from 10:00
- * until the match ends or the player leaves.
+ * Tracks Minemen Club Fireball Fight matches (1v1, 2v2, 3v3, 4v4, Duels,
+ * Party Split, Party vs Party, Tournaments, Ranked/Unranked) and drives
+ * the 10:00 bedbreak countdown (with red warning + pling + flash on 5, 3, 2, 1)
+ * followed by a count-up from 10:00 until the match ends or the player leaves.
  */
 public class FireballMatchTracker {
 
@@ -42,6 +43,7 @@ public class FireballMatchTracker {
     private long sawFireballBannerMs = 0L;
     private boolean sawMatchStarted = false;
     private long sawMatchStartedMs = 0L;
+    private long lastTournamentHostMs = 0L;
 
     // Alert deduplication & flash timestamp
     private int lastAlertSecond = -1;
@@ -92,13 +94,27 @@ public class FireballMatchTracker {
         sawFireballBannerMs = 0L;
         sawMatchStarted = false;
         sawMatchStartedMs = 0L;
+        lastTournamentHostMs = 0L;
         lastAlertSecond = -1;
         playedBedBreakSound = false;
         lastFlashMs = 0L;
         lobbyScoreboardTicks = 0;
     }
 
+    private void resetForWorldChange() {
+        long now = System.currentTimeMillis();
+        if (!inMatch && sawFireballBanner && (now - sawFireballBannerMs) <= 10000L) {
+            lobbyScoreboardTicks = 0;
+            return;
+        }
+        reset();
+    }
+
     private void startMatch(long startTimeMs) {
+        long now = System.currentTimeMillis();
+        if (inMatch && !testMode && (now - matchStartMs) <= 4000L) {
+            return;
+        }
         testMode = false;
         inMatch = true;
         bedsBroken = false;
@@ -185,11 +201,20 @@ public class FireballMatchTracker {
         // Ignore obvious player chat lines
         if (isPlayerChat(trimmed)) return;
 
-        // Pre-match Fireball Fight indicators
-        if (trimmed.equalsIgnoreCase("Fireball Fight Duel")
-                || trimmed.startsWith("● Mode: Fireball Fight")
-                || trimmed.startsWith("Mode: Fireball Fight")
-                || trimmed.equalsIgnoreCase("Fireball Fight")) {
+        // Track global tournament lobby announcements (they always include "● Host:")
+        if (trimmed.startsWith("● Host:") || trimmed.startsWith("Host:")) {
+            lastTournamentHostMs = now;
+            return;
+        }
+
+        // Pre-match Fireball Fight indicators (ignore global tournament lobby ads)
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        boolean isGlobalTourneyAd = (now - lastTournamentHostMs) <= 2000L;
+        if (lower.equals("fireball fight duel")
+                || (lower.startsWith("fireball fight") && lower.contains("duel"))
+                || lower.equals("fireball fight")
+                || (!isGlobalTourneyAd && (lower.startsWith("● mode: fireball fight")
+                        || lower.startsWith("mode: fireball fight")))) {
             sawFireballBanner = true;
             sawFireballBannerMs = now;
         }
@@ -213,6 +238,17 @@ public class FireballMatchTracker {
             return;
         }
 
+        // Fallback: "Fireball cooldown:" only occurs inside an active Fireball Fight match
+        if (!inMatch && !testMode && trimmed.startsWith("Fireball cooldown:")) {
+            if (sawMatchStarted && (now - sawMatchStartedMs) <= 120000L) {
+                startMatch(sawMatchStartedMs);
+                sawMatchStarted = false;
+            } else if (!isScoreboardLobby(Minecraft.getMinecraft())) {
+                startMatch(now);
+            }
+            return;
+        }
+
         if (!inMatch || testMode) return;
 
         // Exact bed break chat message on Minemen Club
@@ -224,6 +260,7 @@ public class FireballMatchTracker {
         // Match end or leave messages
         if (trimmed.startsWith("Match Results")
                 || trimmed.startsWith("Winner:")
+                || trimmed.startsWith("Winners:")
                 || trimmed.equals("(PLAY AGAIN)")
                 || trimmed.startsWith("You left the match")
                 || trimmed.startsWith("Searching for match")
@@ -239,10 +276,18 @@ public class FireballMatchTracker {
         int colon = trimmed.indexOf(": ");
         if (colon > 0 && colon < 60) {
             if (trimmed.startsWith("Winner:")
+                    || trimmed.startsWith("Winners:")
+                    || trimmed.startsWith("Losers:")
                     || trimmed.startsWith("● Mode:")
                     || trimmed.startsWith("Mode:")
                     || trimmed.startsWith("● Map:")
+                    || trimmed.startsWith("Map:")
                     || trimmed.startsWith("● Opponent:")
+                    || trimmed.startsWith("Opponent:")
+                    || trimmed.startsWith("● Opponents:")
+                    || trimmed.startsWith("Opponents:")
+                    || trimmed.startsWith("● Host:")
+                    || trimmed.startsWith("Host:")
                     || trimmed.startsWith("● Ping:")
                     || trimmed.startsWith("● Rating:")
                     || trimmed.startsWith("● Duration:")
@@ -361,7 +406,7 @@ public class FireballMatchTracker {
 
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
-        if (!testMode) reset();
+        if (!testMode) resetForWorldChange();
     }
 
     @SubscribeEvent
@@ -378,7 +423,7 @@ public class FireballMatchTracker {
     }
 
     private static boolean isScoreboardLobby(Minecraft mc) {
-        if (mc.theWorld == null) return false;
+        if (mc == null || mc.theWorld == null) return false;
         Scoreboard sb = mc.theWorld.getScoreboard();
         if (sb == null) return false;
         ScoreObjective obj = sb.getObjectiveInDisplaySlot(1);
@@ -392,7 +437,7 @@ public class FireballMatchTracker {
             String line = ScorePlayerTeam.formatPlayerName(team, playerName);
             String clean = EnumChatFormatting.getTextWithoutFormattingCodes(line);
             if (clean == null) continue;
-            if (clean.contains("In Fights:") || clean.contains("In Queues:") || clean.contains("Online:")) {
+            if (clean.contains("In Fights:") || clean.contains("In Queues:")) {
                 return true;
             }
         }

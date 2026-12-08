@@ -15,16 +15,20 @@ import net.minecraftforge.fml.common.network.FMLNetworkEvent;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Tracks Minemen Club Fireball Fight matches and enemy death -> 3s respawn -> 3s spawn protection timers.
+ * Tracks Minemen Club Fireball Fight matches (1v1, 2v2, 3v3, 4v4, Duels,
+ * Party Split, Party vs Party, Tournaments, Ranked/Unranked) and enemy
+ * death -> 3s respawn -> 3s spawn protection timers.
  */
 public class EnemyRespawnTracker {
 
@@ -40,30 +44,39 @@ public class EnemyRespawnTracker {
 
     // Verified Minemen Club Fireball Fight death message formats
     private static final Pattern[] DEATH_PATTERNS = new Pattern[] {
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) fell into the void!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) was killed by [A-Za-z0-9_]{1,16}!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) was hit into the void by [A-Za-z0-9_]{1,16}!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) was shot by [A-Za-z0-9_]{1,16}(?: from [0-9.]+ blocks)?!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) died!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) burned to death!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) fell to their death(?: thanks to [A-Za-z0-9_]{1,16})?!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) was (?:blown up|burned|slain|trapped|knocked into the void) by [A-Za-z0-9_]{1,16}!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) got farmed by [A-Za-z0-9_]{1,16}!?$"),
-            Pattern.compile("^([A-Za-z0-9_]{1,16}) blew up!?$")
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) fell into the void[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) was killed by [A-Za-z0-9_]{1,16}[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) was hit into the void by [A-Za-z0-9_]{1,16}[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) was shot by [A-Za-z0-9_]{1,16}(?: from [0-9.]+ blocks)?[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) died[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) burned to death[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) fell to their death(?: thanks to [A-Za-z0-9_]{1,16})?[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) was (?:blown up|burned|slain|trapped|knocked into the void|knocked off [^!.]*|hit off [^!.]*|pushed into the void|eliminated) by [A-Za-z0-9_]{1,16}[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) got farmed by [A-Za-z0-9_]{1,16}[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) blew up[.!]?$"),
+            Pattern.compile("^([A-Za-z0-9_]{1,16}) (?:fell from a high place|hit the ground too hard|suffocated in a wall|drowned|tried to swim in lava|went up in flames)[.!]?$")
     };
 
-    private static final Pattern FINAL_KILL_PREFIX = Pattern.compile("^([A-Za-z0-9_]{1,16})\\s+.*FINAL KILL!?$");
-    private static final Pattern OPPONENT_PATTERN = Pattern.compile("^●?\\s*Opponent:\\s*([A-Za-z0-9_]{1,16})\\b.*$");
+    private static final Pattern FINAL_KILL_PREFIX = Pattern.compile("^([A-Za-z0-9_]{1,16})\\s+.*FINAL KILL[.!]?$");
+    private static final Pattern OPPONENTS_PATTERN = Pattern.compile("^●?\\s*Opponents?:\\s*(.+)$");
+    private static final Pattern VALID_USERNAME = Pattern.compile("^[A-Za-z0-9_]{1,16}$");
+    private static final Pattern PARENS_SUFFIX = Pattern.compile("\\([^)]*\\)");
+    private static final Pattern OPPONENT_SPLIT = Pattern.compile("\\s*(?:,|\\band\\b|&)\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TRUNCATED_OPPONENTS = Pattern.compile("(?:\\.{3}|\\bmore\\b)", Pattern.CASE_INSENSITIVE);
 
     private boolean inMatch = false;
     private boolean testMode = false;
     private long matchStartMs = 0L;
-    private String knownOpponent = null;
+
+    private final Set<String> knownOpponents = new HashSet<String>();
+    private boolean opponentsListComplete = false;
+    private long knownOpponentsMs = 0L;
 
     private boolean sawFireballBanner = false;
     private long sawFireballBannerMs = 0L;
     private boolean sawMatchStarted = false;
     private long sawMatchStartedMs = 0L;
+    private long lastTournamentHostMs = 0L;
     private int lobbyScoreboardTicks = 0;
 
     private final Map<String, EnemyState> activeEnemies = new LinkedHashMap<String, EnemyState>();
@@ -78,21 +91,47 @@ public class EnemyRespawnTracker {
         inMatch = false;
         testMode = false;
         matchStartMs = 0L;
-        knownOpponent = null;
+        knownOpponents.clear();
+        opponentsListComplete = false;
+        knownOpponentsMs = 0L;
         sawFireballBanner = false;
         sawFireballBannerMs = 0L;
         sawMatchStarted = false;
         sawMatchStartedMs = 0L;
+        lastTournamentHostMs = 0L;
         lobbyScoreboardTicks = 0;
         activeEnemies.clear();
     }
 
+    private synchronized void resetForWorldChange() {
+        long now = System.currentTimeMillis();
+        boolean keepPreMatch = !inMatch
+                && ((knownOpponentsMs > 0L && (now - knownOpponentsMs) <= 10000L)
+                || (sawFireballBanner && (now - sawFireballBannerMs) <= 10000L));
+        if (keepPreMatch) {
+            activeEnemies.clear();
+            lobbyScoreboardTicks = 0;
+            return;
+        }
+        reset();
+    }
+
     private synchronized void startMatch(long startTs) {
+        long now = System.currentTimeMillis();
+        if (inMatch && !testMode && (now - matchStartMs) <= 4000L) {
+            return;
+        }
         testMode = false;
         inMatch = true;
         matchStartMs = startTs;
         lobbyScoreboardTicks = 0;
         activeEnemies.clear();
+        // Drop stale opponent list if it came from an older match (> 30s ago)
+        if (knownOpponentsMs > 0L && (now - knownOpponentsMs) > 30000L) {
+            knownOpponents.clear();
+            opponentsListComplete = false;
+            knownOpponentsMs = 0L;
+        }
     }
 
     public synchronized boolean hasActiveDisplay() {
@@ -142,35 +181,47 @@ public class EnemyRespawnTracker {
         if (event.message == null) return;
         if (!isOnMinemenClub()) return;
 
+        String formatted = event.message.getFormattedText();
         String raw = event.message.getUnformattedText();
         if (raw == null) return;
         String clean = EnumChatFormatting.getTextWithoutFormattingCodes(raw);
         if (clean == null) return;
 
         long now = System.currentTimeMillis();
-        String[] lines = clean.split("\\r?\\n");
-        for (String line : lines) {
-            String trimmed = line.trim();
+        String[] cleanLines = clean.split("\\r?\\n");
+        String[] fmtLines = (formatted != null) ? formatted.split("\\r?\\n") : null;
+        for (int i = 0; i < cleanLines.length; i++) {
+            String trimmed = cleanLines[i].trim();
             if (trimmed.isEmpty()) continue;
-            handleChatLine(trimmed, now);
+            String fmtLine = (fmtLines != null && i < fmtLines.length) ? fmtLines[i] : null;
+            handleChatLine(trimmed, fmtLine, now);
         }
     }
 
-    private void handleChatLine(String trimmed, long now) {
+    private void handleChatLine(String trimmed, String formattedLine, long now) {
         if (isPlayerChat(trimmed)) return;
 
-        // Track 1v1 opponent name from pre-match banner
-        Matcher oppM = OPPONENT_PATTERN.matcher(trimmed);
-        if (oppM.matches()) {
-            knownOpponent = oppM.group(1);
+        // Track global tournament lobby announcements (they always include "● Host:")
+        if (trimmed.startsWith("● Host:") || trimmed.startsWith("Host:")) {
+            lastTournamentHostMs = now;
             return;
         }
 
-        // Pre-match Fireball Fight indicators
-        if (trimmed.equalsIgnoreCase("Fireball Fight Duel")
-                || trimmed.startsWith("● Mode: Fireball Fight")
-                || trimmed.startsWith("Mode: Fireball Fight")
-                || trimmed.equalsIgnoreCase("Fireball Fight")) {
+        // Parse 1v1 / 2v2 / 3v3 / 4v4 / Tournament / Duel / Party Split opponent names
+        Matcher oppM = OPPONENTS_PATTERN.matcher(trimmed);
+        if (oppM.matches()) {
+            parseOpponents(oppM.group(1), now);
+            return;
+        }
+
+        // Pre-match Fireball Fight indicators (ignore global tournament lobby ads)
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        boolean isGlobalTourneyAd = (now - lastTournamentHostMs) <= 2000L;
+        if (lower.equals("fireball fight duel")
+                || (lower.startsWith("fireball fight") && lower.contains("duel"))
+                || lower.equals("fireball fight")
+                || (!isGlobalTourneyAd && (lower.startsWith("● mode: fireball fight")
+                        || lower.startsWith("mode: fireball fight")))) {
             sawFireballBanner = true;
             sawFireballBannerMs = now;
         }
@@ -193,11 +244,23 @@ public class EnemyRespawnTracker {
             return;
         }
 
+        // Fallback: "Fireball cooldown:" only occurs inside an active Fireball Fight match
+        if (!inMatch && !testMode && trimmed.startsWith("Fireball cooldown:")) {
+            if (sawMatchStarted && (now - sawMatchStartedMs) <= 120000L) {
+                startMatch(sawMatchStartedMs);
+                sawMatchStarted = false;
+            } else if (!isScoreboardLobby(Minecraft.getMinecraft())) {
+                startMatch(now);
+            }
+            return;
+        }
+
         if (!inMatch) return;
 
         // Match end or leave
         if (trimmed.startsWith("Match Results")
                 || trimmed.startsWith("Winner:")
+                || trimmed.startsWith("Winners:")
                 || trimmed.equals("(PLAY AGAIN)")
                 || trimmed.startsWith("You left the match")
                 || trimmed.startsWith("Searching for match")
@@ -222,7 +285,7 @@ public class EnemyRespawnTracker {
             Matcher m = p.matcher(trimmed);
             if (m.matches()) {
                 String victim = m.group(1);
-                if (isEnemyPlayer(victim)) {
+                if (isEnemyPlayer(victim, formattedLine)) {
                     synchronized (this) {
                         activeEnemies.put(victim.toLowerCase(Locale.ROOT), new EnemyState(victim, now));
                     }
@@ -232,7 +295,40 @@ public class EnemyRespawnTracker {
         }
     }
 
-    private boolean isEnemyPlayer(String playerName) {
+    private synchronized void parseOpponents(String rawList, long now) {
+        if (rawList == null) return;
+        String stripped = PARENS_SUFFIX.matcher(rawList).replaceAll("").trim();
+        boolean truncated = TRUNCATED_OPPONENTS.matcher(stripped).find();
+
+        Minecraft mc = Minecraft.getMinecraft();
+        String selfName = (mc != null && mc.thePlayer != null) ? mc.thePlayer.getName() : null;
+
+        Set<String> parsed = new HashSet<String>();
+        String[] parts = OPPONENT_SPLIT.split(stripped);
+        for (String part : parts) {
+            String tok = part.trim();
+            if (tok.isEmpty()) continue;
+            // Take first word if extra trailing text remains
+            int sp = tok.indexOf(' ');
+            if (sp > 0) {
+                tok = tok.substring(0, sp).trim();
+            }
+            if (VALID_USERNAME.matcher(tok).matches()) {
+                if (selfName == null || !selfName.equalsIgnoreCase(tok)) {
+                    parsed.add(tok.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+
+        if (!parsed.isEmpty()) {
+            knownOpponents.clear();
+            knownOpponents.addAll(parsed);
+            opponentsListComplete = !truncated;
+            knownOpponentsMs = now;
+        }
+    }
+
+    private boolean isEnemyPlayer(String playerName, String formattedLine) {
         if (playerName == null || playerName.isEmpty()) return false;
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.thePlayer == null) return false;
@@ -242,26 +338,39 @@ public class EnemyRespawnTracker {
             return false; // Never trigger on yourself
         }
 
-        // In 1v1, if we parsed the opponent name and this matches, definitely an enemy
-        if (knownOpponent != null && knownOpponent.equalsIgnoreCase(playerName)) {
-            return true;
+        String lowerVictim = playerName.toLowerCase(Locale.ROOT);
+
+        // Layer 1 (authoritative): pre-match Opponent / Opponents list
+        synchronized (this) {
+            if (!knownOpponents.isEmpty()) {
+                if (knownOpponents.contains(lowerVictim)) {
+                    return true;
+                }
+                if (opponentsListComplete) {
+                    return false; // Complete opponent list excludes teammates
+                }
+            }
         }
 
-        // In 2v2 / team modes, filter out teammates using Minecraft scoreboard teams
+        // Layer 2: scoreboard team / team color fallback (for FFA or truncated lists)
         if (mc.theWorld != null && selfName != null) {
             Scoreboard sb = mc.theWorld.getScoreboard();
             if (sb != null) {
                 ScorePlayerTeam selfTeam = sb.getPlayersTeam(selfName);
                 ScorePlayerTeam victimTeam = sb.getPlayersTeam(playerName);
-                if (selfTeam != null && victimTeam != null) {
-                    if (selfTeam.getRegisteredName().equals(victimTeam.getRegisteredName())) {
-                        return false; // Same scoreboard team = teammate
-                    }
-                    String selfColor = extractLeadingColor(selfTeam.getColorPrefix());
-                    String victimColor = extractLeadingColor(victimTeam.getColorPrefix());
-                    if (selfColor != null && selfColor.equals(victimColor)) {
-                        return false; // Same team color prefix = teammate
-                    }
+                String selfColor = (selfTeam != null) ? extractLastTeamColor(selfTeam.getColorPrefix()) : null;
+                String victimColor = (victimTeam != null) ? extractLastTeamColor(victimTeam.getColorPrefix()) : null;
+                if (victimColor == null && formattedLine != null) {
+                    victimColor = extractColorBeforeName(formattedLine, playerName);
+                }
+                if (selfColor != null && victimColor != null) {
+                    return !selfColor.equals(victimColor);
+                }
+                if (selfTeam != null && victimTeam != null
+                        && selfTeam.getRegisteredName() != null
+                        && !selfTeam.getRegisteredName().isEmpty()
+                        && selfTeam.getRegisteredName().equals(victimTeam.getRegisteredName())) {
+                    return false;
                 }
             }
         }
@@ -269,17 +378,34 @@ public class EnemyRespawnTracker {
         return true;
     }
 
-    private static String extractLeadingColor(String prefix) {
+    /**
+     * Extracts the LAST real team color code (§0-§9, §a-§f, excluding neutral §7/§8/§f/§0)
+     * from a scoreboard prefix so bracket colors like §7[§cR§7] don't collide across teams.
+     */
+    private static String extractLastTeamColor(String prefix) {
         if (prefix == null) return null;
+        String last = null;
         for (int i = 0; i < prefix.length() - 1; i++) {
             if (prefix.charAt(i) == '\u00a7') {
                 char c = Character.toLowerCase(prefix.charAt(i + 1));
-                if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-                    return "\u00a7" + c;
+                if (isTeamColorCode(c)) {
+                    last = "\u00a7" + c;
                 }
             }
         }
-        return null;
+        return last;
+    }
+
+    private static String extractColorBeforeName(String formattedLine, String name) {
+        if (formattedLine == null || name == null) return null;
+        int idx = formattedLine.indexOf(name);
+        if (idx <= 0) return null;
+        return extractLastTeamColor(formattedLine.substring(0, idx));
+    }
+
+    private static boolean isTeamColorCode(char c) {
+        return c == '1' || c == '2' || c == '3' || c == '4' || c == '5' || c == '6'
+                || c == '9' || c == 'a' || c == 'b' || c == 'c' || c == 'd' || c == 'e';
     }
 
     private boolean isPlayerChat(String trimmed) {
@@ -289,11 +415,18 @@ public class EnemyRespawnTracker {
         int colon = trimmed.indexOf(": ");
         if (colon > 0 && colon < 60) {
             if (trimmed.startsWith("Winner:")
+                    || trimmed.startsWith("Winners:")
+                    || trimmed.startsWith("Losers:")
                     || trimmed.startsWith("● Mode:")
                     || trimmed.startsWith("Mode:")
                     || trimmed.startsWith("● Map:")
+                    || trimmed.startsWith("Map:")
                     || trimmed.startsWith("● Opponent:")
                     || trimmed.startsWith("Opponent:")
+                    || trimmed.startsWith("● Opponents:")
+                    || trimmed.startsWith("Opponents:")
+                    || trimmed.startsWith("● Host:")
+                    || trimmed.startsWith("Host:")
                     || trimmed.startsWith("● Ping:")
                     || trimmed.startsWith("● Rating:")
                     || trimmed.startsWith("● Duration:")
@@ -340,7 +473,7 @@ public class EnemyRespawnTracker {
 
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
-        if (!testMode) reset();
+        if (!testMode) resetForWorldChange();
     }
 
     @SubscribeEvent
@@ -357,7 +490,7 @@ public class EnemyRespawnTracker {
     }
 
     private static boolean isScoreboardLobby(Minecraft mc) {
-        if (mc.theWorld == null) return false;
+        if (mc == null || mc.theWorld == null) return false;
         Scoreboard sb = mc.theWorld.getScoreboard();
         if (sb == null) return false;
         ScoreObjective obj = sb.getObjectiveInDisplaySlot(1);
@@ -371,7 +504,7 @@ public class EnemyRespawnTracker {
             String line = ScorePlayerTeam.formatPlayerName(team, playerName);
             String clean = EnumChatFormatting.getTextWithoutFormattingCodes(line);
             if (clean == null) continue;
-            if (clean.contains("In Fights:") || clean.contains("In Queues:") || clean.contains("Online:")) {
+            if (clean.contains("In Fights:") || clean.contains("In Queues:")) {
                 return true;
             }
         }
